@@ -42,9 +42,9 @@ optimze_tiles = 'no'
     
 # fields= [1,2,3,4]
 # fields= ['a1','a2','a3','a4', 'b1','b2','b3','b4']
-detectors = ['a1','a2','a3','a4', 'b1','b2','b3','b4']
-# detectors = ['a1','a2','a3','a4']
-pointings = np.arange(1,7)
+# detectors = ['a1','a2','a3','a4', 'b1','b2','b3','b4']
+detectors = ['a1','a2','a3','a4']
+pointings = np.arange(1,4)
 
 
 
@@ -145,10 +145,10 @@ for cf, de in enumerate(detectors):
         cat['yp'] = xyp.lat 
         if uncer_in_mas:
             cat['sxp'] = cat['sx']*0.031*1000
-            cat['syp'] = cat['sx']*0.031*1000
+            cat['syp'] = cat['sy']*0.031*1000
         else:
             cat['sxp'] = cat['sx']*0.031/3600
-            cat['syp'] = cat['sx']*0.031/3600
+            cat['syp'] = cat['sy']*0.031/3600
         
         
         # if optimze_tiles == 'yes':
@@ -284,10 +284,13 @@ ta = time.time()
 
 fig, ax = plt.subplots(1,1)
 ax.set_title(f'Non matched {len(tile_a)} F{pointings}\nMetodo group-crossmatching {len(tile_a)}')
-ax.scatter(tile_a['xp'], tile_a['yp'], color = 'lime',s = 1, alpha = 0.03)
+ax.scatter(tile_a['xp'], tile_a['yp'], color = 'lime',s = 0.1, alpha = 0.03)
 # h2 = ax.hexbin(tile_a['xp'], tile_a['yp'], norm = LogNorm())
 # plt.colorbar(h2[3], ax = ax)
 ax.axis('equal')   
+# stop(291)
+# %%
+
 
 fig, (ax,ax2) = plt.subplots(1,2)
 
@@ -303,6 +306,8 @@ else:
     ax.set_ylabel('$\sigma_{Pos}$[deg]')
 fig.tight_layout()
     
+# %%
+
 
 
 
@@ -399,7 +404,7 @@ print(f'loop took {(tb-ta)/60: .2f} min')
 
 
 # tile_a = unique(tile_a, keys = 'id')
-%%
+# %%
 
 
 if check_plots == 'yes':
@@ -424,7 +429,7 @@ if check_plots == 'yes':
     fig, ax = plt.subplots(1,1)
     # ax.set_title(f'F{fields}')
     ax.set_title(f'Pntgn{pointings} dect{detectors}\nMetodo group-crossmatching {len(tile_a)}')
-    ax.scatter(tile_a['xp'], tile_a['yp'], color = 'k',s = 0.001, alpha = 1)
+    ax.scatter(tile_a['xp'], tile_a['yp'], color = 'k',s = 0.001, alpha = 0.1)
     # h2 = ax.hexbin(tile_a['sl'], tile_a['sb'], norm = LogNorm() )
     # h2 = ax.hist2d(tile['xp'], tile['yp'],bins = (60,60))
     # plt.colorbar(h2, ax = ax)
@@ -491,7 +496,15 @@ if check_plots == 'yes':
     
     ax.hexbin(tile_a['m'], s_xy, norm = LogNorm())
     ax2.hexbin(tile_a['m'], s_m, norm = LogNorm())
-    
+    ax.set_xlabel('[m]')
+    ax2.set_xlabel('[m]')
+    ax2.set_ylabel('$\sigma_{m}$[mag]')
+    ax.axvline(21, ls = 'dashed', color = 'r')
+    if uncer_in_mas:
+        ax.set_ylabel('$\sigma_{Pos}$[mas]]')
+    else:
+        ax.set_ylabel('$\sigma_{Pos}$[deg]')
+    fig.tight_layout()
     
     
     
