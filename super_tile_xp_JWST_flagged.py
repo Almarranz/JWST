@@ -186,7 +186,7 @@ plt.show()
 
 
 
-stop(190)
+
 # %%
 
 
@@ -362,7 +362,7 @@ ax.scatter(tile_a['xp'], tile_a['yp'], color = 'lime',s = 0.1, alpha = 0.03)
 # h2 = ax.hexbin(tile_a['xp'], tile_a['yp'], norm = LogNorm())
 # plt.colorbar(h2[3], ax = ax)
 ax.axis('equal')   
-# stop(291)
+stop(291)
 # %%
 
 
@@ -423,38 +423,75 @@ for g in grupos:
             if len(matches) == 0:
                 continue
             
+            # =============================================================================
+            #             
+            # =============================================================================
+            members = vstack([tile_gi[[s]], tile_gj[matches]])
+
+            # collapse entries that are the same detection seen through different chip catalogues
+            lb = np.column_stack([((members['l'] + 180) % 360) - 180, members['b']])   # wrap l near 0
+            _, k = np.unique(np.round(lb, 9), axis=0, return_index=True)
+            uniq = members[np.sort(k)]
+            n = len(uniq)
             
+            if n > 1:
+                # ddof=1: sample sigma; with ddof=0 and N=2 you underestimate by sqrt(2)
+                tile_gi['sl'][s] = np.std(((uniq['l'] + 180) % 360 - 180), ddof=1) / np.sqrt(n) * 3600
+                tile_gi['sb'][s] = np.std(uniq['b'], ddof=1) / np.sqrt(n) * 3600
+            # else: only one independent position, so keep the catalogue's own error
             
-            vals_RA = np.concatenate(([tile_gi['RA'][s]], tile_gj['RA'][matches]))
-            tile_gi['sRA'][s] = np.std(vals_RA) / np.sqrt(len(vals_RA)) #* 3600
+            nm = len(members)
+            tile_gi['dpm_x'][s] = np.std(members['pm_x'], ddof=1) / np.sqrt(nm)
+            tile_gi['dpm_y'][s] = np.std(members['pm_y'], ddof=1) / np.sqrt(nm)
+            tile_gi['sm'][s]    = np.std(members['m'],    ddof=1)
             
-            vals_Dec = np.concatenate(([tile_gi['Dec'][s]], tile_gj['Dec'][matches]))
-            tile_gi['sDec'][s] = np.std(vals_Dec) / np.sqrt(len(vals_Dec))# * 3600
-            
-            vals_xp = np.concatenate(([tile_gi['xp'][s]], tile_gj['xp'][matches]))
-            tile_gi['sxp'][s] = np.std(vals_xp) / np.sqrt(len(vals_xp)) #* 3600
-            
-            vals_yp = np.concatenate(([tile_gi['yp'][s]], tile_gj['yp'][matches]))
-            tile_gi['syp'][s] = np.std(vals_yp) / np.sqrt(len(vals_yp)) #* 3600
-            
-            vals_m = np.concatenate(([tile_gi['m'][s]], tile_gj['m'][matches]))
-            tile_gi['sm'][s] = np.std(vals_m) / np.sqrt(len(vals_m))
-            
-            vals_f = np.concatenate(([tile_gi['f'][s]], tile_gj['f'][matches]))
-            tile_gi['sf'][s] = np.std(vals_f) / np.sqrt(len(vals_f))
-            
-            
-            # tile_gi['sRA'][s] = np.std(np.concatenate(([tile_gi['RA'][s]],  tile_gj['RA'][matches])))
-            # tile_gi['sDec'][s] = np.std(np.concatenate(([tile_gi['Dec'][s]],  tile_gj['Dec'][matches])))
-            # tile_gi['sxp'][s] = np.std(np.concatenate(([tile_gi['xp'][s]],  tile_gj['xp'][matches])))
-            # tile_gi['syp'][s] = np.std(np.concatenate(([tile_gi['yp'][s]],  tile_gj['yp'][matches])))
-            # tile_gi['sm'][s] = np.std(np.concatenate(([tile_gi['m'][s]],  tile_gj['m'][matches])))
-            # tile_gi['sf'][s] = np.std(np.concatenate(([tile_gi['f'][s]],  tile_gj['f'][matches])))
-            for col in cols:
-                tile_gi[col][s] = np.mean(np.concatenate(([tile_gi[col][s]], tile_gj[col][matches])))
-        
+            for col in ['l', 'b', 'x', 'y', 'xp', 'yp']:
+                tile_gi[col][s] = np.mean(uniq[col])
+            for col in ['m', 'pm_x', 'pm_y']:
+                tile_gi[col][s] = np.mean(members[col])
+                
             rows_to_add.append(tile_gi[s])
+            # =============================================================================
+            #             
+            # =============================================================================
             
+# =============================================================================
+#             
+# =============================================================================
+# =============================================================================
+#             vals_RA = np.concatenate(([tile_gi['RA'][s]], tile_gj['RA'][matches]))
+#             tile_gi['sRA'][s] = np.std(vals_RA) / np.sqrt(len(vals_RA)) #* 3600
+#             
+#             vals_Dec = np.concatenate(([tile_gi['Dec'][s]], tile_gj['Dec'][matches]))
+#             tile_gi['sDec'][s] = np.std(vals_Dec) / np.sqrt(len(vals_Dec))# * 3600
+#             
+#             vals_xp = np.concatenate(([tile_gi['xp'][s]], tile_gj['xp'][matches]))
+#             tile_gi['sxp'][s] = np.std(vals_xp) / np.sqrt(len(vals_xp)) #* 3600
+#             
+#             vals_yp = np.concatenate(([tile_gi['yp'][s]], tile_gj['yp'][matches]))
+#             tile_gi['syp'][s] = np.std(vals_yp) / np.sqrt(len(vals_yp)) #* 3600
+#             
+#             vals_m = np.concatenate(([tile_gi['m'][s]], tile_gj['m'][matches]))
+#             tile_gi['sm'][s] = np.std(vals_m) / np.sqrt(len(vals_m))
+#             
+#             vals_f = np.concatenate(([tile_gi['f'][s]], tile_gj['f'][matches]))
+#             tile_gi['sf'][s] = np.std(vals_f) / np.sqrt(len(vals_f))
+#             
+#             
+#             # tile_gi['sRA'][s] = np.std(np.concatenate(([tile_gi['RA'][s]],  tile_gj['RA'][matches])))
+#             # tile_gi['sDec'][s] = np.std(np.concatenate(([tile_gi['Dec'][s]],  tile_gj['Dec'][matches])))
+#             # tile_gi['sxp'][s] = np.std(np.concatenate(([tile_gi['xp'][s]],  tile_gj['xp'][matches])))
+#             # tile_gi['syp'][s] = np.std(np.concatenate(([tile_gi['yp'][s]],  tile_gj['yp'][matches])))
+#             # tile_gi['sm'][s] = np.std(np.concatenate(([tile_gi['m'][s]],  tile_gj['m'][matches])))
+#             # tile_gi['sf'][s] = np.std(np.concatenate(([tile_gi['f'][s]],  tile_gj['f'][matches])))
+#             for col in cols:
+#                 tile_gi[col][s] = np.mean(np.concatenate(([tile_gi[col][s]], tile_gj[col][matches])))
+#         
+#             rows_to_add.append(tile_gi[s])
+# =============================================================================
+# =============================================================================
+#             
+# =============================================================================
             
             # to_remove_ids.append(tile_gi['id'][s])
             # to_remove_ids.append(tile_gj['id'][matches])

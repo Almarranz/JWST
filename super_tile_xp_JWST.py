@@ -24,6 +24,7 @@ import IPython
 from ds9_region import region
 from itertools import combinations
 from sklearn.neighbors import KDTree
+from pyplots import l_function
 # %%
 # IPython.get_ipython().run_line_magic('matplotlib', 'auto')
 IPython.get_ipython().run_line_magic('matplotlib', 'inline')    
@@ -33,8 +34,8 @@ def tile_filename(base_path, prefix, fields, ext=".txt"):
     return f"{base_path}{prefix}_{fields_str}{ext}"
 
 check_plots = 'yes'
-# optimze_tiles = 'yes'
-optimze_tiles = 'no'
+# optimze_tiles = 'yes'#!!!
+optimze_tiles = 'no'#!!!
 # survey = 1
 # survey = 2
 
@@ -43,19 +44,19 @@ optimze_tiles = 'no'
 # fields= [1,2,3,4]
 # fields= ['a1','a2','a3','a4', 'b1','b2','b3','b4']
 # detectors = ['a1','a2','a3','a4', 'b1','b2','b3','b4']
-detectors = ['a1','a2','a3','a4']
+detectors = ['a1',]
 pointings = np.arange(1,4)
 
 
 
 band = 'H'
 pixel_scale = 0.031 # hijos de puta!!
-uncer_in_mas = 1 # express the positions uncertainties in mas
-# uncer_in_mas = 0 #Otherhise it woulb be in deg
+uncer_in_mas = 1 #!!! express the positions uncertainties in mas
+# uncer_in_mas = 0 #!!! Otherhise it woulb be in deg
 
 
-poserr = 1 #mas position uncertaintiy in arcsec
-# poserr = 10 #mas position uncertaintiy in arcsec
+poserr = 0.05 #max position uncertaintiy in arcsec
+# poserr = 10 #max position uncertaintiy in arcsec
 if (band == 'J'):
     mag_bright = 13
     mag_faint = 19
@@ -294,6 +295,7 @@ ax.axis('equal')
 
 fig, (ax,ax2) = plt.subplots(1,2)
 
+ax.set_title('Before grouping')
 ax.hexbin(tile_a['m'], np.sqrt(tile_a['sxp']**2 + tile_a['syp']**2), norm = LogNorm())
 ax2.hexbin(tile_a['m'], tile_a['sm'], norm = LogNorm())
 ax.set_xlabel('[m]')
@@ -305,7 +307,10 @@ if uncer_in_mas:
 else:
     ax.set_ylabel('$\sigma_{Pos}$[deg]')
 fig.tight_layout()
-    
+
+
+
+
 # %%
 
 
@@ -351,17 +356,23 @@ for g in grupos:
             
             
             
+            # RA, Dec, xp, yp are in degrees; the single-catalog sigmas
+            # (sRA, sDec, sxp, syp) are in mas if uncer_in_mas, so convert
+            # the combined ones to the same unit.
+            fac = 3.6e6 if uncer_in_mas else 1.0   # deg -> mas
+
             vals_RA = np.concatenate(([tile_gi['RA'][s]], tile_gj['RA'][matches]))
-            tile_gi['sRA'][s] = np.std(vals_RA) / np.sqrt(len(vals_RA)) #* 3600
-            
             vals_Dec = np.concatenate(([tile_gi['Dec'][s]], tile_gj['Dec'][matches]))
-            tile_gi['sDec'][s] = np.std(vals_Dec) / np.sqrt(len(vals_Dec))# * 3600
-            
+            cos_dec = np.cos(np.deg2rad(np.mean(vals_Dec)))  # RA offsets -> true angle
+            tile_gi['sRA'][s] = fac * cos_dec * np.std(vals_RA) / np.sqrt(len(vals_RA))
+
+            tile_gi['sDec'][s] = fac * np.std(vals_Dec) / np.sqrt(len(vals_Dec))
+
             vals_xp = np.concatenate(([tile_gi['xp'][s]], tile_gj['xp'][matches]))
-            tile_gi['sxp'][s] = np.std(vals_xp) / np.sqrt(len(vals_xp)) #* 3600
-            
+            tile_gi['sxp'][s] = fac * np.std(vals_xp) / np.sqrt(len(vals_xp))
+
             vals_yp = np.concatenate(([tile_gi['yp'][s]], tile_gj['yp'][matches]))
-            tile_gi['syp'][s] = np.std(vals_yp) / np.sqrt(len(vals_yp)) #* 3600
+            tile_gi['syp'][s] = fac * np.std(vals_yp) / np.sqrt(len(vals_yp))
             
             vals_m = np.concatenate(([tile_gi['m'][s]], tile_gj['m'][matches]))
             tile_gi['sm'][s] = np.std(vals_m) / np.sqrt(len(vals_m))
@@ -399,6 +410,76 @@ tb = time.time()
 
 print(f'loop took {(tb-ta)/60: .2f} min')
 
+zeros = (tile_a['sxp']**2 + tile_a['syp']**2) == 0
+
+# %%
+# =============================================================================
+# Coverage vs detections: for each star, how many catalogs cover its position
+# (n_cover) and in how many of them it was found within `tolerance` (n_det).
+# Stars with n_cover >= 2 and n_det < n_cover are in an overlap area but were
+# missed in at least one pointing; n_det == 1 means detected only once.
+# =============================================================================
+from scipy.spatial import ConvexHull
+
+edge_margin = (0*u.arcsec).to(u.deg).value   # ignore the outer 1" of each detector
+tol_deg = tolerance.to(u.deg).value
+
+P = np.column_stack([np.ma.getdata(tile_a['xp']),
+                     np.ma.getdata(tile_a['yp'])]).astype(float)
+n_cover = np.zeros(len(tile_a), int)
+n_det = np.zeros(len(tile_a), int)
+for k in chip_keys:
+    q = np.column_stack([np.ma.getdata(d_chip[k]['xp']),
+                         np.ma.getdata(d_chip[k]['yp'])]).astype(float)
+    hull = ConvexHull(q)
+    # signed distance to the hull edges (negative inside)
+    inside = (P @ hull.equations[:, :2].T + hull.equations[:, 2]).max(axis=1) < -edge_margin
+    d, _ = KDTree(q).query(P[inside], k=1)
+    n_cover[inside] += 1
+    n_det[np.where(inside)[0][d[:, 0] < tol_deg]] += 1
+
+tile_a['n_cover'] = n_cover
+tile_a['n_det'] = n_det
+missed = (n_cover >= 2) & (n_det < n_cover)        # missed in >= 1 covering pointing
+# missed = (n_cover >= 2) & (n_det < 2)        # missed in >= 1 covering pointing
+single_in_overlap = (n_cover >= 2) & (n_det <= 1)  # detected only once (or not at all) in an overlap
+
+
+print(f'Stars in overlaps: {(n_cover >= 2).sum()}, missed in some pointing: {missed.sum()}, '
+      f'detected only once: {single_in_overlap.sum()}')
+# %%
+
+
+if check_plots == 'yes':
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(11, 4.5))
+    ax.set_title('Detected once in an overlap')
+    ax.scatter(tile_a['xp'], tile_a['yp'], color='k', s=0.1, alpha=0.05)
+    ax.scatter(tile_a['xp'][single_in_overlap], tile_a['yp'][single_in_overlap],
+               color='red', s=0.1, alpha=0.3)
+    ax.invert_xaxis()
+    ax.axis('equal')
+    ax.set_xlabel('xp')
+    ax.set_ylabel('yp')
+    bins = np.arange(mag_bright, mag_faint + 0.5, 0.5)
+    h_all, _ = np.histogram(tile_a['m'][n_cover >= 2], bins)
+    h_one, _ = np.histogram(tile_a['m'][single_in_overlap], bins)
+    ax2.step(bins[:-1], h_one/np.maximum(h_all, 1), where='post')
+    ax2.set_xlabel('[m]')
+    ax2.set_ylabel('fraction detected only once (overlaps)')
+    fig.tight_layout()
+
+# %%
+# Remove stars that lie in an overlap (n_cover >= 2) but were detected in
+# only one catalog (n_det <= 1)
+remove_singles = 'yes'#!!!
+# remove_singles = 'no'#!!!
+if remove_singles == 'yes':
+    n_before = len(tile_a)
+    tile_a = tile_a[~single_in_overlap]
+    zeros = (tile_a['sxp']**2 + tile_a['syp']**2) == 0   # recompute for the new length
+    print(f'Removed {n_before - len(tile_a)} single detections in overlaps; '
+          f'{len(tile_a)} stars left')
+
 # filename = tile_filename(tiles_f, f"tile_gns{survey}_pro", fields)
 # tile_a.write(filename, format="ascii", overwrite=True) 
 
@@ -429,7 +510,7 @@ if check_plots == 'yes':
     fig, ax = plt.subplots(1,1)
     # ax.set_title(f'F{fields}')
     ax.set_title(f'Pntgn{pointings} dect{detectors}\nMetodo group-crossmatching {len(tile_a)}')
-    ax.scatter(tile_a['xp'], tile_a['yp'], color = 'k',s = 0.001, alpha = 0.1)
+    ax.scatter(tile_a['xp'], tile_a['yp'], color = 'k',s = 0.1, alpha = 0.1)
     # h2 = ax.hexbin(tile_a['sl'], tile_a['sb'], norm = LogNorm() )
     # h2 = ax.hist2d(tile['xp'], tile['yp'],bins = (60,60))
     # plt.colorbar(h2, ax = ax)
@@ -467,6 +548,9 @@ if check_plots == 'yes':
         cb1 = fig.colorbar(c, ax=ax, label=r'$\sqrt{sxp^2 +syp^2}$ [mas]', shrink = 0.8, )
     else:
         cb1 = fig.colorbar(c, ax=ax, label=r'$\sqrt{sxp^2 +syp^2}$ [deg]', shrink = 0.8, )
+    
+    ax.scatter(tile_a['xp'][zeros], tile_a['yp'][zeros], color = 'red')
+    # stop(476)
     # ax.colorbar(c, ax=ax, label=r'$\sqrt{sl^2 +sb^2}$ [arcsec]', shrink = 0.5)
 # %%
     
@@ -493,7 +577,8 @@ if check_plots == 'yes':
     
 
     fig, (ax,ax2) = plt.subplots(1,2)
-    
+    ax.set_title('After grouping')
+    # ax.set_ylim(0,0.5)
     ax.hexbin(tile_a['m'], s_xy, norm = LogNorm())
     ax2.hexbin(tile_a['m'], s_m, norm = LogNorm())
     ax.set_xlabel('[m]')
@@ -505,13 +590,39 @@ if check_plots == 'yes':
     else:
         ax.set_ylabel('$\sigma_{Pos}$[deg]')
     fig.tight_layout()
+# %%
+    
+
+    fig, (ax,ax2) = plt.subplots(1,2)
+    ax.set_title('After grouping')
+    # ax.set_ylim(-0.1,0.1)
+    ax.scatter(tile_a['m'], s_xy, s=0.01)
+    ax2.hexbin(tile_a['m'], s_m, norm = LogNorm())
+    ax.set_xlabel('[m]')
+    ax2.set_xlabel('[m]')
+    ax2.set_ylabel('$\sigma_{m}$[mag]')
+    ax.axvline(21, ls = 'dashed', color = 'r')
+    if uncer_in_mas:
+        ax.set_ylabel('$\sigma_{Pos}$[mas]]')
+    else:
+        ax.set_ylabel('$\sigma_{Pos}$[deg]')
+    fig.tight_layout()
+# %%
+    
+
+    bA, cA = l_function(tile_a, 'm', 0.3)
     
     
     
     
-    
-    
-    
+    fig, ax = plt.subplots()
+    ax.set_title(f'remove_singles = {remove_singles}')
+    ax.plot(bA, cA, marker='.',)
+    ax.legend()
+    ax.set_yscale('log')
+    ax.grid(which='both')
+    ax.set(xlabel = '[m]', ylabel = '# stars')
+    plt.show()
     
     
     
