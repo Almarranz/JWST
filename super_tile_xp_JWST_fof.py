@@ -26,6 +26,9 @@ from itertools import combinations
 from sklearn.neighbors import KDTree
 from pyplots import l_function
 from scipy.sparse import csr_array
+from astropy.io import fits
+from astropy.wcs import WCS, FITSFixedWarning
+
 # %%
 # IPython.get_ipython().run_line_magic('matplotlib', 'auto')
 IPython.get_ipython().run_line_magic('matplotlib', 'inline')    
@@ -44,9 +47,9 @@ optimze_tiles = 'no'#!!!
     
 # fields= [1,2,3,4]
 # fields= ['a1','a2','a3','a4', 'b1','b2','b3','b4']
-# detectors = ['a1','a2','a3','a4', 'b1','b2','b3','b4']
-detectors = ['a1',]
-pointings = np.arange(1,4)
+detectors = ['a1','a2','a3','a4', 'b1','b2','b3','b4']
+# detectors = ['a1',]
+pointings = np.arange(1,7)
 
 
 
@@ -395,9 +398,42 @@ missed = (n_cover >= 2) & (n_det < n_cover)        # missed in >= 1 covering poi
 single_in_overlap = (n_cover >= 2) & (n_det <= 1)  # detected only once (or not at all) in an overlap
 
 # %%
+# Enable automatic plotting mode
+# IPython.get_ipython().run_line_magic('matplotlib', 'auto')
+IPython.get_ipython().run_line_magic('matplotlib', 'inline')
+im_folder = '/Users/amartinez/Desktop/Projects/JWST/data/im_098/'
+# hdul = im_folder + f'jw10678098001_02101_0000{po}_nrc{de}_destreak_o098_crf_im_rep.fits' )
+images = {}
+step = 16 
+fig, ax = plt.subplots(1,1)
 
-images = fits.open()
+for de in detectors:
+    for po in pointings:
+        with fits.open(im_folder  + f'jw10678098001_02101_0000{po}_nrc{de}_destreak_o098_crf_im_rep.fits')  as hdul:
+            data = hdul[0].data
+            wcs = WCS(hdul[0].header)
+            fp = wcs.calc_footprint()
+            print(fp)
+        # weight = np.isfinite(data).astype(np.uint8)     # 1 valid, 0 NaN
+        weight = np.ones((data.shape[0], data.shape[1]))
+        images[f'd{de}p{po}'] = (wcs, weight)
+        
+        ny, nx = weight.shape
+        xe = np.arange(-0.5, nx, step)
+        ye = np.arange(-0.5, ny, step)
+        XE, YE = np.meshgrid(xe, ye)
+        ra, dec = wcs.all_pix2world(XE, YE, 0)    
+        # ax.pcolormesh(ra, dec, weight[::step, ::step])
+        pes = ax.pcolormesh(ra, dec, weight[::step, ::step],
+                      cmap='Greys', vmin = -1, vmax = 0.5,alpha=0.1, edgecolors='none')
+        
+        # ax.imshow(images[f'd{de}p{po}'][1].data, cmap = 'gray')
+        print(f'd{de}p{po}: {weight.shape}, bad pixels = {(weight == 0).sum()}')
+ax.set_aspect(1/np.cos(np.deg2rad(-28.7)))   
+# fig.colorbar(pes, ax=ax, label='# images')
+
 # %%
+stop(403)
 
 
 
