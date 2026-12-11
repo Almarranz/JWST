@@ -77,7 +77,7 @@ for i, p in enumerate(pairs):
 
 row = np.repeat(np.arange(n_all), [len(p) for p in pairs])
 col = np.concatenate(pairs)
-
+stop(80)
 
 print('\nAll candidate pairs:')
 print('  row =', row)

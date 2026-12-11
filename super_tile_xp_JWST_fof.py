@@ -28,7 +28,8 @@ from pyplots import l_function
 from scipy.sparse import csr_array
 from astropy.io import fits
 from astropy.wcs import WCS, FITSFixedWarning
-
+from reproject import reproject_interp
+from reproject.mosaicking import find_optimal_celestial_wcs
 # %%
 # IPython.get_ipython().run_line_magic('matplotlib', 'auto')
 IPython.get_ipython().run_line_magic('matplotlib', 'inline')    
@@ -43,8 +44,8 @@ optimze_tiles = 'no'#!!!
 # survey = 1
 # survey = 2
 
-  
-    
+pruebas = '/Users/amartinez/Desktop/Projects/JWST/pruebas/weight_map.fits'
+
 # fields= [1,2,3,4]
 # fields= ['a1','a2','a3','a4', 'b1','b2','b3','b4']
 detectors = ['a1','a2','a3','a4', 'b1','b2','b3','b4']
@@ -66,7 +67,7 @@ if (band == 'J'):
     mag_faint = 19
 if (band == 'H'):
     mag_bright = 10
-    mag_faint = 21
+    mag_faint = 18
 if (band == 'Ks'):
     mag_bright = 13
     mag_faint = 16
@@ -83,7 +84,8 @@ ax.axis('equal')
 ax.set_xlabel('xp')
 ax.set_ylabel('yp')
 
-
+# method_single = 'convex_hull'#!!!
+method_single = 'weights'
 
 # subfix = tile_filename('', '', fields)
 # x_off = np.loadtxt(inpath  + f'x_offsets{subfix}').reshape(len(fields),4)
@@ -280,6 +282,17 @@ row, col = row[link], col[link]
 # row 6  E_p1  [  0     0     0     0     0     0     0     0     0  ]
 # row 7  F_p1  [  0     0     0     0     0     0     0     0     1  ]
 # row 8  F_p3  [  0     0     0     0     0     0     0     0     0  ]
+
+# This is how graph coo_matrix is buid
+# >>> # Constructing a matrix using ijv format
+# >>> row  = np.array([0, 3, 1, 0])
+# >>> col  = np.array([0, 3, 1, 2])
+# >>> data = np.array([4, 5, 7, 9])
+# >>> coo_matrix((data, (row, col)), shape=(4, 4)).toarray()
+# array([[4, 0, 9, 0],
+#        [0, 7, 0, 0],
+#        [0, 0, 0, 0],
+#        [0, 0, 0, 5]])
 graph = coo_matrix((np.ones(len(row)), (row, col)), shape=(n_all, n_all))
 
 # connected_components find the conections between the values from the matrix above
@@ -358,88 +371,138 @@ tile_a = tile_a[~tile_a['chained']]
 # Stars with n_cover >= 2 and n_det < n_cover are in an overlap area but were
 # missed in at least one pointing; n_det == 1 means detected only once.
 # =============================================================================
-from scipy.spatial import ConvexHull
-
-# edge_margin = (0*u.arcsec).to(u.deg).value   # ignore the outer 1" of each detector
-edge_margin = (0*u.arcsec).to(u.deg).value   # select the whole detector
-tol_deg = tolerance.to(u.deg).value
-
-P = np.column_stack([np.ma.getdata(tile_a['xp']),
-                     np.ma.getdata(tile_a['yp'])]).astype(float)
-n_cover = np.zeros(len(tile_a), int)
-n_det = np.zeros(len(tile_a), int)
-for k in chip_keys:
-    q = np.column_stack([np.ma.getdata(d_chip[k]['xp']),
-                         np.ma.getdata(d_chip[k]['yp'])]).astype(float)
-    hull = ConvexHull(q)
-    # signed distance to the hull edges (negative inside)
-    inside = (P @ hull.equations[:, :2].T + hull.equations[:, 2]).max(axis=1) < -edge_margin
-    d, _ = KDTree(q).query(P[inside], k=1)
-    n_cover[inside] += 1
-    n_det[np.where(inside)[0][d[:, 0] < tol_deg]] += 1
+if method_single ==  'convex_hull':
+    from scipy.spatial import ConvexHull
     
-    points = hull.points
-    # cetx = hull.points[0].mean()
-    # cety = hull.points[1].mean()
-    cetx = np.mean(hull.points[hull.vertices,1])
-    cety = np.mean(hull.points[hull.vertices,0])
-    closed_vertices = np.append(hull.vertices, hull.vertices[0])
-    plt.plot(
-        points[closed_vertices, 0],
-        points[closed_vertices, 1],
-        lw=2,
-        label="Hull",)
-    # plt.plot(cety, cetx, '.')
-    # plt.text(0.170, 0.300, 'name')
-tile_a['n_cover'] = n_cover
-tile_a['n_det'] = n_det
-missed = (n_cover >= 2) & (n_det < n_cover)        # missed in >= 1 covering pointing
-# missed = (n_cover >= 2) & (n_det < 2)        # missed in >= 1 covering pointing
-single_in_overlap = (n_cover >= 2) & (n_det <= 1)  # detected only once (or not at all) in an overlap
-
-# %%
-# Enable automatic plotting mode
-# IPython.get_ipython().run_line_magic('matplotlib', 'auto')
-IPython.get_ipython().run_line_magic('matplotlib', 'inline')
-im_folder = '/Users/amartinez/Desktop/Projects/JWST/data/im_098/'
-# hdul = im_folder + f'jw10678098001_02101_0000{po}_nrc{de}_destreak_o098_crf_im_rep.fits' )
-images = {}
-step = 16 
-fig, ax = plt.subplots(1,1)
-
-for de in detectors:
-    for po in pointings:
-        with fits.open(im_folder  + f'jw10678098001_02101_0000{po}_nrc{de}_destreak_o098_crf_im_rep.fits')  as hdul:
-            data = hdul[0].data
-            wcs = WCS(hdul[0].header)
-            fp = wcs.calc_footprint()
-            print(fp)
-        # weight = np.isfinite(data).astype(np.uint8)     # 1 valid, 0 NaN
-        weight = np.ones((data.shape[0], data.shape[1]))
-        images[f'd{de}p{po}'] = (wcs, weight)
+    # edge_margin = (0*u.arcsec).to(u.deg).value   # ignore the outer 1" of each detector
+    edge_margin = (0*u.arcsec).to(u.deg).value   # select the whole detector
+    tol_deg = tolerance.to(u.deg).value
+    
+    P = np.column_stack([np.ma.getdata(tile_a['xp']),
+                         np.ma.getdata(tile_a['yp'])]).astype(float)
+    n_cover = np.zeros(len(tile_a), int)
+    n_det = np.zeros(len(tile_a), int)
+    for k in chip_keys:
+        q = np.column_stack([np.ma.getdata(d_chip[k]['xp']),
+                             np.ma.getdata(d_chip[k]['yp'])]).astype(float)
+        hull = ConvexHull(q)
+        # signed distance to the hull edges (negative inside)
+        inside = (P @ hull.equations[:, :2].T + hull.equations[:, 2]).max(axis=1) < -edge_margin
+        d, _ = KDTree(q).query(P[inside], k=1)
+        n_cover[inside] += 1
+        n_det[np.where(inside)[0][d[:, 0] < tol_deg]] += 1
         
-        ny, nx = weight.shape
-        xe = np.arange(-0.5, nx, step)
-        ye = np.arange(-0.5, ny, step)
-        XE, YE = np.meshgrid(xe, ye)
-        ra, dec = wcs.all_pix2world(XE, YE, 0)    
-        # ax.pcolormesh(ra, dec, weight[::step, ::step])
-        pes = ax.pcolormesh(ra, dec, weight[::step, ::step],
-                      cmap='Greys', vmin = -1, vmax = 0.5,alpha=0.1, edgecolors='none')
-        
-        # ax.imshow(images[f'd{de}p{po}'][1].data, cmap = 'gray')
-        print(f'd{de}p{po}: {weight.shape}, bad pixels = {(weight == 0).sum()}')
-ax.set_aspect(1/np.cos(np.deg2rad(-28.7)))   
-# fig.colorbar(pes, ax=ax, label='# images')
-
+        # points = hull.points
+        # # cetx = hull.points[0].mean()
+        # # cety = hull.points[1].mean()
+        # cetx = np.mean(hull.points[hull.vertices,1])
+        # cety = np.mean(hull.points[hull.vertices,0])
+        # closed_vertices = np.append(hull.vertices, hull.vertices[0])
+        # plt.plot(
+        #     points[closed_vertices, 0],
+        #     points[closed_vertices, 1],
+        #     lw=2,
+            # label="Hull",)
+        # plt.plot(cety, cetx, '.')
+        # plt.text(0.170, 0.300, 'name')
+    tile_a['n_cover'] = n_cover
+    tile_a['n_det'] = n_det
+    missed = (n_cover >= 2) & (n_det < n_cover)        # missed in >= 1 covering pointing
+    # missed = (n_cover >= 2) & (n_det < 2)        # missed in >= 1 covering pointing
+    single_in_overlap = (n_cover >= 2) & (n_det <= 1)  # detected only once (or not at all) in an overlap
+    
+    print(f'Stars in overlaps: {(n_cover >= 2).sum()}, missed in some pointing: {missed.sum()}, '
+          f'detected only once: {single_in_overlap.sum()}')
+# =============================================================================
+# 
+# =============================================================================
 # %%
-stop(403)
+
+# =============================================================================
+# Weight images method
+# =============================================================================
+
+if method_single == 'weights':
+
+    im_folder = '/Users/amartinez/Desktop/Projects/JWST/data/im_098/'
+    
+    # 1) read the images: WCS + matrix of ones
+    images = {}
+    for de in detectors:
+        for po in pointings:
+            with fits.open(im_folder + f'jw10678098001_02101_0000{po}_nrc{de}_destreak_o098_crf_im_rep.fits') as hdul:
+                data = hdul[0].data
+                wcs = WCS(hdul[0].header)
+            weight = np.ones(data.shape)          # or np.isfinite(data).astype(np.uint8) to give 0 to NaN pixels
+            images[f'd{de}p{po}'] = (wcs, weight)
+    
+    # 2) the big matrix: a simple RA/Dec (TAN) grid that covers all the footprints
+    fps = np.vstack([w.calc_footprint() for w, _ in images.values()])   # all image corners
+    # centre of the grid = middle of the full RA/Dec range (not the mean of the
+    # corners, which shifts the grid when the pointings are not symmetric)
+    ra_c  = (fps[:, 0].min() + fps[:, 0].max()) / 2
+    dec_c = (fps[:, 1].min() + fps[:, 1].max()) / 2
+    pix = 0.031 / 3600                     # big-matrix pixel in deg (0.062/3600 -> 4x smaller, faster)
+    cosd = np.cos(np.deg2rad(dec_c))
+    nx = int(np.ceil((fps[:, 0].max() - fps[:, 0].min()) * cosd / pix)) + 20
+    ny = int(np.ceil((fps[:, 1].max() - fps[:, 1].min()) / pix)) + 20
+    
+    w_big = WCS(naxis=2)
+    w_big.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+    w_big.wcs.crval = [ra_c, dec_c]        # centre of the grid
+    w_big.wcs.crpix = [nx / 2, ny / 2]
+    w_big.wcs.cdelt = [-pix, pix]          # RA grows to the left
+    big = np.zeros((ny, nx), dtype=np.int16)
+    
+    # 3) add every image to the big matrix
+    for key, (wcs, weight) in images.items():
+        # only the part of the big grid this image can touch
+        fx, fy = w_big.world_to_pixel_values(*wcs.calc_footprint().T)
+        x0, x1 = max(int(fx.min()) - 2, 0), min(int(fx.max()) + 3, nx)
+        y0, y1 = max(int(fy.min()) - 2, 0), min(int(fy.max()) + 3, ny)
+        gx, gy = np.meshgrid(np.arange(x0, x1), np.arange(y0, y1))
+    
+        # big-grid pixel -> RA/Dec -> pixel of this image
+        ra, dec = w_big.pixel_to_world_values(gx, gy)
+        ix, iy = wcs.all_world2pix(ra, dec, 0)
+        ix, iy = np.round(ix).astype(int), np.round(iy).astype(int)
+        h, w = weight.shape
+        on = (ix >= 0) & (ix < w) & (iy >= 0) & (iy < h)        # falls inside this image
+        big[gy[on], gx[on]] += weight[iy[on], ix[on]].astype(np.int16)
+    
+    fits.writeto(pruebas + 'weight_map.fits', big, w_big.to_header(), overwrite=True)   # optional: open it in DS9
+    
+    
+    # 4) plot in RA/Dec
+    fig = plt.figure()
+    ax = fig.add_subplot(projection=w_big)
+    im = ax.imshow(big, origin='lower', cmap='gray_r')
+    fig.colorbar(im, ax=ax, label='# images')
+    ax.coords[0].set_axislabel('RA')
+    ax.coords[1].set_axislabel('Dec')
+    
+    # 5) value of the big matrix at each star of tile_a
+    sx, sy = w_big.world_to_pixel_values(np.ma.getdata(tile_a['RA']), np.ma.getdata(tile_a['Dec']))
+    sx, sy = np.round(sx).astype(int), np.round(sy).astype(int)
+    inside = (sx >= 0) & (sx < nx) & (sy >= 0) & (sy < ny)
+    n_img = np.zeros(len(tile_a), int)
+    n_img[inside] = big[sy[inside], sx[inside]]
+    tile_a['n_images'] = n_img
+    print(dict(zip(*np.unique(n_img, return_counts=True))))   # how many stars in 1s, 2s, 3s...
+    n_img = np.asarray(tile_a['n_images'])
+    n_grp = np.asarray(tile_a['n_group'])
+    
+    single_in_overlap = (n_img >= 2) & (n_grp <= 1)   # covered by >=2 images, detected only once
+    missed            = (n_img >= 2) & (n_grp < n_img)  # missed in at least one covering image
+    
+    print(f'Stars in overlaps: {(n_img >= 2).sum()}, missed in some image: {missed.sum()}, '
+          f'detected only once: {single_in_overlap.sum()}')
 
 
+# =============================================================================
+# 
+# =============================================================================
 
-
-print(f'Stars in overlaps: {(n_cover >= 2).sum()}, missed in some pointing: {missed.sum()}, '
-      f'detected only once: {single_in_overlap.sum()}')
 # %%
 
 
@@ -454,7 +517,10 @@ if check_plots == 'yes':
     ax.set_xlabel('xp')
     ax.set_ylabel('yp')
     bins = np.arange(mag_bright, mag_faint + 0.5, 0.5)
-    h_all, _ = np.histogram(tile_a['m'][n_cover >= 2], bins)
+    if method_single ==  'convex_hull': 
+        h_all, _ = np.histogram(tile_a['m'][n_cover >= 2], bins)   # convex hull method
+    if method_single ==  'weights': 
+       h_all, _ = np.histogram(tile_a['m'][n_img >= 2], bins)       # weight map method
     h_one, _ = np.histogram(tile_a['m'][single_in_overlap], bins)
     ax2.step(bins[:-1], h_one/np.maximum(h_all, 1), where='post')
     ax2.set_xlabel('[m]')
@@ -616,7 +682,7 @@ if check_plots == 'yes':
     
     
     fig, ax = plt.subplots()
-    ax.set_title(f'remove_singles = {remove_singles}')
+    ax.set_title(f'remove_singles = {remove_singles} Methos = {method_single}\nTotal stars = {len(tile_a)}')
     ax.plot(bA, cA, marker='.',)
     ax.legend()
     ax.set_yscale('log')
